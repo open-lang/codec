@@ -1,4 +1,5 @@
-//! codec — typed boundary decoding, JSON Schema export, YAML, dotenv, and versioned evolution.
+//! codec: shapes for data from outside a program, with decoding, encoding, JSON
+//! Schema, YAML, `.env` and versions.
 
 use lib.macro
 share use lib.macro { codec, json_codec }

@@ -172,10 +172,14 @@ fn decode_node(schema, raw, path: String, force_coerce: Bool) -> (Any, [CodecIss
     }
 
     if kind == "bytes" => {
-        if typeof(raw) != "Bytes" => {
-            return ((), [issue(path, "type", "Bytes", typeof(raw), `expected Bytes, got ${typeof(raw)}`)])
+        // JSON, TOML and YAML have no bytes, so on the wire they are base64 text.
+        let parsed = if typeof(raw) == "Bytes" => raw
+            else if typeof(raw) == "String" => unwrap_or(base64.decode_bytes(raw), ())
+            else => ()
+        if parsed == () => {
+            return ((), [issue(path, "type", "Bytes", typeof(raw), `expected Bytes or base64 text, got ${typeof(raw)}`)])
         }
-        return apply_post(schema, raw, path)
+        return apply_post(schema, parsed, path)
     }
 
     if kind == "string" => {
@@ -397,6 +401,7 @@ share fn encode_value(schema, value) = {
     if value == () => return ()
     let kind = map_get(schema, "kind")
     if kind == "optional" || kind == "default" => return encode_value(map_get(schema, "inner"), value)
+    if kind == "bytes" => return if typeof(value) == "Bytes" => base64.encode(value) else => value
     if kind == "list" => return map(value, (item) => encode_value(map_get(schema, "inner"), item))
     if kind == "map" => {
         let obj = as_map(value) ?? #{}

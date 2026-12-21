@@ -1,5 +1,7 @@
-//! Pure olang YAML subset parser and serializer.
-//! Covers indentation mappings/sequences, flow []/{}, comments, quotes, |/> blocks, and scalars.
+//! A YAML subset, parsed and written in olang: block mappings and sequences,
+//! one-line flow collections, comments, quoted strings, block scalars, and plain
+//! scalars. What it does not read (anchors, aliases, tags, explicit keys, values
+//! over several lines) is a ParseFailed with its line, never a guess.
 
 use lib.error { CodecError, ParseFailed }
 use lib.decode { decode_value, encode_value }
@@ -13,6 +15,32 @@ fn count_indent(line: String) -> Int = {
     n
 }
 
+fn yaml_error(line: Int, why: String) = Err(ParseFailed("YAML", `${why} on line ${line}`))
+
+// An apostrophe inside a word (`don't`) is text. A quote opens a string only
+// where a value or a key can start.
+fn opens_quote(chars: [String], i: Int) -> Bool =
+    i == 0 || contains([" ", "\t", "[", "{", ",", ":"], chars[i - 1])
+
+// Where the string that starts at the first character ends, -1 when it does not.
+fn closing_quote(text: String) -> Int = {
+    let chars = str.chars(text)
+    let quote = chars[0]
+    let mut i = 1
+    while i < len(chars) {
+        if quote == "\"" && chars[i] == "\\" => { i = i + 2 }
+        else if chars[i] == quote => {
+            if quote == "'" && i + 1 < len(chars) && chars[i + 1] == "'" => { i = i + 2 }
+            else => return i
+        }
+        else => { i = i + 1 }
+    }
+    -1
+}
+
+fn is_quoted(s: String) -> Bool =
+    (str.starts_with(s, "\"") || str.starts_with(s, "'")) && closing_quote(s) == str.length(s) - 1
+
 fn strip_comment(line: String) -> String = {
     let chars = str.chars(line)
     let mut in_single = false
@@ -25,11 +53,11 @@ fn strip_comment(line: String) -> String = {
         if ch == "\\" && in_double && i + 1 < total => {
             out = out + ch + chars[i + 1]
             i = i + 2
-        } else if ch == "'" && !in_double => {
+        } else if ch == "'" && !in_double && (in_single || opens_quote(chars, i)) => {
             in_single = !in_single
             out = out + ch
             i = i + 1
-        } else if ch == "\"" && !in_single => {
+        } else if ch == "\"" && !in_single && (in_double || opens_quote(chars, i)) => {
             in_double = !in_double
             out = out + ch
             i = i + 1
@@ -43,28 +71,61 @@ fn strip_comment(line: String) -> String = {
     str.trim_end(out)
 }
 
-fn unescape_double(text: String) -> String = {
+fn hex_escape(chars: [String], start: Int, digits: Int, line: Int) -> Result<Int, CodecError> = {
+    if start + digits > len(chars) => return yaml_error(line, "an escape is cut short")
+    let mut code = 0
+    for ch in chars[start..start + digits] {
+        let digit = str.index_of("0123456789abcdef", str.to_lower(ch))
+        if digit == () => return yaml_error(line, "an escape has a character that is not hexadecimal")
+        code = code * 16 + digit
+    }
+    Ok(code)
+}
+
+fn char_of(code: Int, line: Int) -> Result<String, CodecError> =
+    match attempt(() => str.from_char_code(code)) {
+        Ok(ch) => Ok(ch),
+        Err(_) => yaml_error(line, "an escape names no character"),
+    }
+
+let SIMPLE_ESCAPES = #{
+    "n": "\n", "t": "\t", "r": "\r", "\"": "\"", "\\": "\\", "/": "/", " ": " ",
+}
+let CODE_ESCAPES = #{
+    "0": 0, "a": 7, "b": 8, "v": 11, "f": 12, "e": 27, "N": 133, "_": 160, "L": 8232, "P": 8233,
+}
+let HEX_ESCAPES = #{ "x": 2, "u": 4, "U": 8 }
+
+fn unescape_double(text: String, line: Int) -> Result<String, CodecError> = {
     let chars = str.chars(text)
     let mut out = ""
     let mut i = 0
     let total = len(chars)
     while i < total {
-        if chars[i] == "\\" && i + 1 < total => {
-            let nxt = chars[i + 1]
-            let mapped = if nxt == "n" => "\n"
-                else if nxt == "t" => "\t"
-                else if nxt == "r" => "\r"
-                else if nxt == "\"" => "\""
-                else if nxt == "\\" => "\\"
-                else => nxt
-            out = out + mapped
-            i = i + 2
-        } else => {
+        if chars[i] != "\\" => {
             out = out + chars[i]
             i = i + 1
+        } else => {
+            let name = if i + 1 < total => chars[i + 1] else => ""
+            i = i + 2
+            if map_has_key(SIMPLE_ESCAPES, name) => { out = out + map_get(SIMPLE_ESCAPES, name) }
+            else if map_has_key(CODE_ESCAPES, name) => { out = out + str.from_char_code(map_get(CODE_ESCAPES, name)) }
+            else if map_has_key(HEX_ESCAPES, name) => {
+                let digits = map_get(HEX_ESCAPES, name)
+                let mut code = hex_escape(chars, i, digits, line)?
+                i = i + digits
+                // JSON writes a character past U+FFFF as two \u escapes.
+                if name == "u" && code >= 55296 && code < 56320 && i + 1 < total && chars[i] == "\\" && chars[i + 1] == "u" => {
+                    let low = hex_escape(chars, i + 2, 4, line)?
+                    code = 65536 + (code - 55296) * 1024 + (low - 56320)
+                    i = i + 6
+                }
+                out = out + char_of(code, line)?
+            }
+            else => return yaml_error(line, `unknown escape \\${name}`)
         }
     }
-    out
+    Ok(out)
 }
 
 fn split_flow(text: String) -> [String] = {
@@ -81,11 +142,11 @@ fn split_flow(text: String) -> [String] = {
         if ch == "\\" && in_double && i + 1 < total => {
             cur = cur + ch + chars[i + 1]
             i = i + 2
-        } else if ch == "'" && !in_double => {
+        } else if ch == "'" && !in_double && (in_single || opens_quote(chars, i)) => {
             in_single = !in_single
             cur = cur + ch
             i = i + 1
-        } else if ch == "\"" && !in_single => {
+        } else if ch == "\"" && !in_single && (in_double || opens_quote(chars, i)) => {
             in_double = !in_double
             cur = cur + ch
             i = i + 1
@@ -116,10 +177,10 @@ fn find_unquoted_colon(text: String) -> Int = {
         let ch = chars[i]
         if ch == "\\" && in_double && i + 1 < total => {
             i = i + 2
-        } else if ch == "'" && !in_double => {
+        } else if ch == "'" && !in_double && (in_single || opens_quote(chars, i)) => {
             in_single = !in_single
             i = i + 1
-        } else if ch == "\"" && !in_single => {
+        } else if ch == "\"" && !in_single && (in_double || opens_quote(chars, i)) => {
             in_double = !in_double
             i = i + 1
         } else if ch == ":" && !in_single && !in_double && (i + 1 == total || chars[i + 1] == " ") => {
@@ -141,10 +202,10 @@ fn find_flow_colon(text: String) -> Int = {
         let ch = chars[i]
         if ch == "\\" && in_double && i + 1 < total => {
             i = i + 2
-        } else if ch == "'" && !in_double => {
+        } else if ch == "'" && !in_double && (in_single || opens_quote(chars, i)) => {
             in_single = !in_single
             i = i + 1
-        } else if ch == "\"" && !in_single => {
+        } else if ch == "\"" && !in_single && (in_double || opens_quote(chars, i)) => {
             in_double = !in_double
             i = i + 1
         } else if ch == ":" && !in_single && !in_double => {
@@ -157,68 +218,91 @@ fn find_flow_colon(text: String) -> Int = {
 }
 
 fn parse_block_indicator(text: String) = {
-    if text == "|" => { folded: false, chomp: "strip" }
+    if text == "|" => { folded: false, chomp: "clip" }
     else if text == "|-" => { folded: false, chomp: "strip" }
     else if text == "|+" => { folded: false, chomp: "keep" }
-    else if text == ">" => { folded: true, chomp: "strip" }
+    else if text == ">" => { folded: true, chomp: "clip" }
     else if text == ">-" => { folded: true, chomp: "strip" }
     else if text == ">+" => { folded: true, chomp: "keep" }
     else => ()
 }
 
-fn parse_key_scalar(raw_key: String) -> String = {
-    let s = str.trim(raw_key)
-    if str.length(s) >= 2 && str.starts_with(s, "\"") && str.ends_with(s, "\"") =>
-        unescape_double(str.substring(s, 1, str.length(s) - 1))
-    else if str.length(s) >= 2 && str.starts_with(s, "'") && str.ends_with(s, "'") =>
-        str.replace(str.substring(s, 1, str.length(s) - 1), "''", "'")
-    else => s
+fn parse_quoted(s: String, line: Int) -> Result<String, CodecError> = {
+    if !is_quoted(s) => return yaml_error(line, `expected one quoted string, got ${s}`)
+    let inner = str.substring(s, 1, str.length(s) - 1)
+    if str.starts_with(s, "\"") => unescape_double(inner, line)
+    else => Ok(str.replace(inner, "''", "'"))
 }
 
-fn is_quoted_or_flow(s: String) -> Bool =
-    (str.length(s) >= 2 && ((str.starts_with(s, "\"") && str.ends_with(s, "\"")) || (str.starts_with(s, "'") && str.ends_with(s, "'"))))
-        || (str.starts_with(s, "[") && str.ends_with(s, "]"))
-        || (str.starts_with(s, "{") && str.ends_with(s, "}"))
+fn starts_quoted(s: String) -> Bool = str.starts_with(s, "\"") || str.starts_with(s, "'")
 
-fn parse_scalar(raw: String) = {
+fn refuse_unsupported(s: String, line: Int) -> Result<(), CodecError> = {
+    let lead = str.substring(s, 0, 1)
+    if lead == "&" || lead == "*" => yaml_error(line, `anchors and aliases are not supported: ${s}`)
+    else if lead == "!" => yaml_error(line, `tags are not supported: ${s}`)
+    else if lead == "@" || lead == "`" || lead == "%" => yaml_error(line, `a plain value cannot start with ${lead}`)
+    else if lead == "|" || lead == ">" => yaml_error(line, `unsupported block scalar header ${s}`)
+    else if s == "?" || str.starts_with(s, "? ") => yaml_error(line, "explicit keys are not supported")
+    else => Ok(())
+}
+
+fn parse_key_scalar(raw_key: String, line: Int) -> Result<String, CodecError> = {
+    let s = str.trim(raw_key)
+    if starts_quoted(s) => return parse_quoted(s, line)
+    refuse_unsupported(s, line)?
+    Ok(s)
+}
+
+// The first of two equal keys would vanish, so the second is an error.
+fn put_key(out: Map, key: String, value, line: Int) -> Result<Map, CodecError> =
+    if map_has_key(out, key) => yaml_error(line, `duplicate key ${key}`)
+    else => Ok(map_set(out, key, value))
+
+fn is_flow(s: String) -> Bool =
+    (str.starts_with(s, "[") && str.ends_with(s, "]")) || (str.starts_with(s, "{") && str.ends_with(s, "}"))
+
+fn parse_flow_list(inner: String, line: Int) -> Result<Any, CodecError> = {
+    let mut out = []
+    for entry in split_flow(inner) { out = out + [parse_scalar(entry, line)?] }
+    Ok(out)
+}
+
+fn parse_flow_map(inner: String, line: Int) -> Result<Any, CodecError> = {
+    let mut out = #{}
+    for entry in split_flow(inner) {
+        let idx = find_flow_colon(entry)
+        let key = parse_key_scalar(if idx < 0 => entry else => str.substring(entry, 0, idx), line)?
+        let value = if idx < 0 => () else => parse_scalar(str.substring(entry, idx + 1, str.length(entry)), line)?
+        out = put_key(out, key, value, line)?
+    }
+    Ok(out)
+}
+
+fn parse_scalar(raw: String, line: Int) -> Result<Any, CodecError> = {
     let s = str.trim(raw)
-    if s == "" || s == "null" || s == "~" => return ()
-    if s == "true" => return true
-    if s == "false" => return false
-    if str.length(s) >= 2 && str.starts_with(s, "\"") && str.ends_with(s, "\"") =>
-        return unescape_double(str.substring(s, 1, str.length(s) - 1))
-    if str.length(s) >= 2 && str.starts_with(s, "'") && str.ends_with(s, "'") =>
-        return str.replace(str.substring(s, 1, str.length(s) - 1), "''", "'")
-    if str.starts_with(s, "[") && str.ends_with(s, "]") => {
+    if contains(["", "null", "Null", "NULL", "~"], s) => return Ok(())
+    if contains(["true", "True", "TRUE"], s) => return Ok(true)
+    if contains(["false", "False", "FALSE"], s) => return Ok(false)
+    if starts_quoted(s) => return parse_quoted(s, line)
+    if is_flow(s) => {
         let inner = str.trim(str.substring(s, 1, str.length(s) - 1))
-        if inner == "" => return []
-        return map(split_flow(inner), parse_scalar)
+        return if str.starts_with(s, "[") => parse_flow_list(inner, line) else => parse_flow_map(inner, line)
     }
-    if str.starts_with(s, "{") && str.ends_with(s, "}") => {
-        let inner = str.trim(str.substring(s, 1, str.length(s) - 1))
-        if inner == "" => return #{}
-        let mut out = #{}
-        for entry in split_flow(inner) {
-            let idx = find_flow_colon(entry)
-            if idx >= 0 => {
-                let k = parse_key_scalar(str.substring(entry, 0, idx))
-                let v = parse_scalar(str.substring(entry, idx + 1, str.length(entry)))
-                out = map_set(out, k, v)
-            }
-        }
-        return out
-    }
+    if str.starts_with(s, "[") || str.starts_with(s, "{") =>
+        return yaml_error(line, "a flow collection has to open and close on one line, and does not")
+    if s == "-" || str.starts_with(s, "- ") => return yaml_error(line, "a sequence inside a sequence item needs its own line, and starts")
+    refuse_unsupported(s, line)?
     match str.parse_int(s) {
-        Ok(i_val) => return i_val,
+        Ok(i_val) => return Ok(i_val),
         Err(_) => {},
     }
-    if str.contains(s, ".") || str.contains(s, "e") || str.contains(s, "E") => {
+    if re.is_match("^[-+]?([0-9]+(\\.[0-9]*)?|\\.[0-9]+)([eE][-+]?[0-9]+)?$", s) == Ok(true) => {
         match str.parse_float(s) {
-            Ok(f_val) => return f_val,
+            Ok(f_val) => return Ok(f_val),
             Err(_) => {},
         }
     }
-    s
+    Ok(s)
 }
 
 fn next_non_empty(lines: [String], start: Int) -> Int = {
@@ -231,7 +315,31 @@ fn next_non_empty(lines: [String], start: Int) -> Int = {
     len(lines)
 }
 
-fn read_block_scalar(lines: [String], start: Int, parent_indent: Int, folded: Bool, chomp: String = "strip") -> (String, Int) = {
+// Folding turns one line break into a space and keeps the breaks around empty
+// lines and around lines indented further than the block.
+fn fold_lines(lines: [String]) -> String = {
+    let mut out = ""
+    let mut blanks = 0
+    let mut started = false
+    let mut prev_deep = false
+    for line in lines {
+        if line == "" => { blanks = blanks + 1 }
+        else => {
+            let deep = str.starts_with(line, " ") || str.starts_with(line, "\t")
+            let gap = if !started => str.repeat("\n", blanks)
+                else if deep || prev_deep => str.repeat("\n", blanks + 1)
+                else if blanks == 0 => " "
+                else => str.repeat("\n", blanks)
+            out = out + gap + line
+            blanks = 0
+            started = true
+            prev_deep = deep
+        }
+    }
+    out
+}
+
+fn read_block_scalar(lines: [String], start: Int, parent_indent: Int, folded: Bool, chomp: String) -> (String, Int) = {
     let mut i = start
     let mut collected = []
     let mut block_indent = -1
@@ -252,19 +360,17 @@ fn read_block_scalar(lines: [String], start: Int, parent_indent: Int, folded: Bo
             i = i + 1
         }
     }
-    if chomp == "keep" => {
-        let nl = "\n"
-        let text = if folded => join(collected, " ") else => join(collected, nl)
-        return (text, i)
+    // The text's own last line break leaves one empty string after it.
+    if i == len(lines) && len(collected) > 0 && last(collected) == "" => {
+        collected = collected[0..len(collected) - 1]
     }
-    let trimmed_len = {
-        let mut end = len(collected)
-        while end > 0 && collected[end - 1] == "" { end = end - 1 }
-        end
-    }
-    let kept = collected[0..trimmed_len]
-    let text = if folded => join(kept, " ") else => join(kept, "\n")
-    (text, i)
+    let mut end = len(collected)
+    while end > 0 && collected[end - 1] == "" { end = end - 1 }
+    let body = if folded => fold_lines(collected[0..end]) else => join(collected[0..end], "\n")
+    let tail = if chomp == "strip" => ""
+        else if chomp == "keep" => str.repeat("\n", len(collected) - end + (if end > 0 => 1 else => 0))
+        else => if end > 0 => "\n" else => ""
+    (body + tail, i)
 }
 
 fn parse_block(lines: [String], start: Int, min_indent: Int) -> Result<Any, CodecError> = {
@@ -277,10 +383,10 @@ fn parse_block(lines: [String], start: Int, min_indent: Int) -> Result<Any, Code
     if first_trimmed == "..." => return Ok(((), i))
     if first_trimmed == "-" || str.starts_with(first_trimmed, "- ") =>
         parse_seq(lines, i, base_indent)
-    else if find_unquoted_colon(first_trimmed) >= 0 =>
+    else if !is_quoted(first_trimmed) && !is_flow(first_trimmed) && find_unquoted_colon(first_trimmed) >= 0 =>
         parse_mapping(lines, i, base_indent)
     else =>
-        Ok((parse_scalar(first_trimmed), i + 1))
+        Ok((parse_scalar(first_trimmed, i + 1)?, i + 1))
 }
 
 fn parse_seq(lines: [String], start: Int, indent: Int) -> Result<Any, CodecError> = {
@@ -306,9 +412,9 @@ fn parse_seq(lines: [String], start: Int, indent: Int) -> Result<Any, CodecError
             let (blk, nxt) = read_block_scalar(lines, idx + 1, indent, blk_ind.folded, blk_ind.chomp)
             items = items + [blk]
             i = nxt
-        } else if !is_quoted_or_flow(after_dash) && find_unquoted_colon(after_dash) >= 0 => {
+        } else if !is_quoted(after_dash) && !is_flow(after_dash) && find_unquoted_colon(after_dash) >= 0 => {
             let colon = find_unquoted_colon(after_dash)
-            let key = parse_key_scalar(str.substring(after_dash, 0, colon))
+            let key = parse_key_scalar(str.substring(after_dash, 0, colon), idx + 1)?
             let val_text = str.trim_start(str.substring(after_dash, colon + 1, str.length(after_dash)))
             let key_indent = indent + 2
             let mut item_map = #{}
@@ -328,7 +434,7 @@ fn parse_seq(lines: [String], start: Int, indent: Int) -> Result<Any, CodecError
                 item_map = map_set(item_map, key, blk)
                 nxt = after_blk
             } else => {
-                item_map = map_set(item_map, key, parse_scalar(val_text))
+                item_map = map_set(item_map, key, parse_scalar(val_text, idx + 1)?)
             }
             let more_idx = next_non_empty(lines, nxt)
             if more_idx < len(lines) => {
@@ -336,6 +442,7 @@ fn parse_seq(lines: [String], start: Int, indent: Int) -> Result<Any, CodecError
                 let more_trimmed = str.trim_start(strip_comment(lines[more_idx]))
                 if more_ind > indent && more_trimmed != "..." && find_unquoted_colon(more_trimmed) >= 0 => {
                     let (rest_map, after_rest) = parse_mapping(lines, more_idx, more_ind)?
+                    if map_has_key(rest_map, key) => return yaml_error(more_idx + 1, `duplicate key ${key} in the item that continues`)
                     item_map = map_merge(item_map, rest_map)
                     nxt = after_rest
                 }
@@ -343,7 +450,7 @@ fn parse_seq(lines: [String], start: Int, indent: Int) -> Result<Any, CodecError
             items = items + [item_map]
             i = nxt
         } else => {
-            items = items + [parse_scalar(after_dash)]
+            items = items + [parse_scalar(after_dash, idx + 1)?]
             i = idx + 1
         }
     }
@@ -366,7 +473,7 @@ fn parse_mapping(lines: [String], start: Int, indent: Int) -> Result<Any, CodecE
         let colon = find_unquoted_colon(trimmed)
         if colon < 0 => return Err(ParseFailed("YAML", `expected ':' on line ${idx + 1}: ${trimmed}`))
         let raw_key = str.trim(str.substring(trimmed, 0, colon))
-        let key = parse_key_scalar(raw_key)
+        let key = parse_key_scalar(raw_key, idx + 1)?
         let val_text = str.trim_start(str.substring(trimmed, colon + 1, str.length(trimmed)))
         let blk_ind = parse_block_indicator(val_text)
         if val_text == "" => {
@@ -379,22 +486,22 @@ fn parse_mapping(lines: [String], start: Int, indent: Int) -> Result<Any, CodecE
                 if nxt_ind > indent || same_indent_seq => {
                     let min_ind = if same_indent_seq => indent else => indent + 1
                     let (nested, nxt) = parse_block(lines, nxt_idx, min_ind)?
-                    out = map_set(out, key, nested)
+                    out = put_key(out, key, nested, idx + 1)?
                     i = nxt
                 } else => {
-                    out = map_set(out, key, ())
+                    out = put_key(out, key, (), idx + 1)?
                     i = idx + 1
                 }
             } else => {
-                out = map_set(out, key, ())
+                out = put_key(out, key, (), idx + 1)?
                 i = idx + 1
             }
         } else if blk_ind != () => {
             let (blk, nxt) = read_block_scalar(lines, idx + 1, indent, blk_ind.folded, blk_ind.chomp)
-            out = map_set(out, key, blk)
+            out = put_key(out, key, blk, idx + 1)?
             i = nxt
         } else => {
-            out = map_set(out, key, parse_scalar(val_text))
+            out = put_key(out, key, parse_scalar(val_text, idx + 1)?, idx + 1)?
             i = idx + 1
         }
     }
@@ -419,9 +526,9 @@ share fn parse_yaml(text: String) -> Result<Any, CodecError> = {
 fn quote_yaml_string(s: String) -> String = {
     let lo = str.to_lower(s)
     let first_ch = if str.length(s) > 0 => str.substring(s, 0, 1) else => ""
-    let bad_lead = contains(["-", "?", "*", "&", "!", "%", "@", "`"], first_ch)
+    let bad_lead = contains(["-", "?", "*", "&", "!", "%", "@", "`", "|", ">"], first_ch)
     let needs_quote = s == ""
-        || lo == "true" || lo == "false" || lo == "null" || s == "~"
+        || lo == "true" || lo == "false" || lo == "null" || s == "~" || s == "..."
         || bad_lead
         || str.contains(s, "\n")
         || str.contains(s, "\r")

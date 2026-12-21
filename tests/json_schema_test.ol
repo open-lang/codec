@@ -31,7 +31,7 @@ test "to_json_schema emits Draft 2020-12 shapes" {
     assert_eq(js.properties.mode.enum, ["dev", "prod"])
     assert_eq(js.properties.tags.minItems, 1)
     assert_eq(js.properties.pair.minItems, 2)
-    assert_eq(len(js.properties.choice.oneOf), 2)
+    assert_eq(len(js.properties.choice.anyOf), 2)
     assert_eq(js.properties.note.anyOf[0].format, "email")
 }
 

@@ -3,7 +3,7 @@ use index {
     t_list, t_map, t_tuple, t_record, t_union, t_tagged_union, t_literal,
     refine, transform, coerce_string, rename_keys, describe,
     decode_value, decode_value_coerced, encode_value, decode_json, encode_json, decode_toml, encode_toml,
-    issues_of, format_codec_error,
+    issues_of, format_codec_error, t_bytes, to_json_schema,
 }
 
 test "all-issues decoder collects nested dotted and indexed paths" {
@@ -125,4 +125,18 @@ test "regression: acronym snake_case, chained transform, strict tagged_union, en
     let toml_mod = unwrap(encode_toml(toml_schema, #{ "title": "hi", "note": () }))
     assert_true(str.contains(toml_mod, "title"))
     assert_true(!str.contains(toml_mod, "note"))
+}
+
+test "bytes are base64 text on the wire" {
+    let s = t_record({ blob: t_bytes() })
+    let text = unwrap(encode_json(s, #{ "blob": bytes.from_string("hi") }))
+    assert_eq(text, "{\"blob\":\"aGk=\"}")
+    assert_eq(unwrap(decode_json(s, text)).blob, bytes.from_string("hi"))
+    assert_true(is_err(decode_json(s, "{\"blob\":\"not base64!\"}")))
+}
+
+test "a tagged union's JSON Schema names the tag of each variant" {
+    let js = to_json_schema(t_tagged_union("kind", #{ "ping": t_record({ seq: t_int() }, { strict: true }) }))
+    assert_eq(js.oneOf[0].properties.kind.const, "ping")
+    assert_eq(js.oneOf[0].required, ["kind", "seq"])
 }

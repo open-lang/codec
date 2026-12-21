@@ -18,6 +18,17 @@ fn is_optional_or_default(schema) -> Bool = {
     k == "optional" || k == "default"
 }
 
+// The decoder picks a variant by its tag, so the schema has to name the tag even
+// when the variant's own record leaves it out.
+fn with_tag(variant: Map, tag_field: String, key: String) -> Map = {
+    let props = map_get(variant, "properties")
+    if props == () => return variant
+    let tagged = if map_has_key(props, tag_field) => props else => map_set(props, tag_field, #{ "const": key })
+    let required = map_get(variant, "required") ?? []
+    let needed = if contains(required, tag_field) => required else => [tag_field] + required
+    map_set(map_set(variant, "properties", tagged), "required", needed)
+}
+
 share fn to_json_schema(schema) -> Map = {
     let kind = map_get(schema, "kind")
     if kind == "optional" => {
@@ -100,11 +111,11 @@ share fn to_json_schema(schema) -> Map = {
     }
     if kind == "union" => {
         let branches = map(map_get(schema, "branches") ?? [], to_json_schema)
-        return with_desc(schema, #{ "oneOf": branches })
+        return with_desc(schema, #{ "anyOf": branches })
     }
     if kind == "tagged_union" => {
         let variants = as_map(map_get(schema, "variants")) ?? #{}
-        let branches = map(map_keys(variants), (k) => to_json_schema(map_get(variants, k)))
+        let branches = map(map_keys(variants), (k) => with_tag(to_json_schema(map_get(variants, k)), map_get(schema, "tag_field"), k))
         return with_desc(schema, #{ "oneOf": branches })
     }
     with_desc(schema, #{})

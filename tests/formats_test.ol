@@ -1,7 +1,7 @@
 use index {
     t_int, t_string, t_bool, t_list, t_record,
     parse_yaml, stringify_yaml, decode_yaml, encode_yaml,
-    parse_dotenv, stringify_dotenv, decode_env,
+    parse_dotenv, stringify_dotenv, decode_env, format_codec_error,
 }
 
 test "YAML parses nested maps, sequences, flow collections, comments, blocks, and scalars" {
@@ -33,8 +33,8 @@ server:
     assert_eq(parsed.tags, ["alpha", "beta"])
     assert_eq(parsed.inline.a, 1)
     assert_eq(parsed.inline.b, "two")
-    assert_eq(parsed.notes, "line one\nline two")
-    assert_eq(parsed.summary, "hello world")
+    assert_eq(parsed.notes, "line one\nline two\n")
+    assert_eq(parsed.summary, "hello world\n")
     assert_eq(parsed.server.host, "localhost")
     assert_eq(parsed.server.ports, [80, 443])
 
@@ -140,4 +140,34 @@ test "regression: dotenv handles quoted inline comments, rejects bad keys/quotes
     let rt = unwrap(parse_dotenv(stringify_dotenv(tricky)))
     assert_eq(rt.K, "a\\b\tc\rd\"e'f")
     assert_eq(rt.EMPTY, "")
+}
+
+test "YAML block scalars fold and chomp as the spec says" {
+    let doc = "clip: |\n  a\n\n  b\n\nstrip: >-\n  one\n  two\n\n  three\n    code\n  four\nkeep: |+\n  x\n\n"
+    let p = unwrap(parse_yaml(doc))
+    assert_eq(p.clip, "a\n\nb\n")
+    assert_eq(p.strip, "one two\nthree\n  code\nfour")
+    assert_eq(p.keep, "x\n\n")
+}
+
+test "YAML escapes, apostrophes in words, and flow at the top" {
+    let p = unwrap(parse_yaml("a: \"q\\u00e9 \\x41 \\uD83D\\uDE00\"\nit's: don't # note\nb: 'it''s'\n"))
+    assert_eq(p.a, "q\u{e9} A \u{1F600}")
+    assert_eq(map_get(p, "it's"), "don't")
+    assert_eq(p.b, "it's")
+    assert_eq(unwrap(parse_yaml("{\"a\": 1, b: [x, 'y, z']}")).b, ["x", "y, z"])
+    assert_eq(unwrap(parse_yaml("- \"a\": \"b\"\n"))[0].a, "b")
+}
+
+test "YAML refuses what it does not read, with the line" {
+    for doc in [
+        "a: 1\nb: &x 1\n", "a: 1\nb: *x\n", "a: 1\nb: !!str 1\n", "a: 1\na: 2\n",
+        "a: 1\nb: {c: 1, c: 2}\n", "a: 1\nb: [1,\n  2]\n", "a: 1\n? b\n: 2\n", "a: 1\nb: \"x\" y\n",
+        "a: 1\nb: \"\\q\"\n", "- 1\n- - 2\n", "a: 1\nb: \"open\n",
+    ] {
+        match parse_yaml(doc) {
+            Err(why) => assert_true(str.contains(format_codec_error(why), "line 2"), doc),
+            Ok(got) => assert_true(false, `${doc} gave ${show(got)}`),
+        }
+    }
 }
