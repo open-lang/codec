@@ -1,0 +1,10 @@
+[package]
+name = "codec"
+version = "0.1.0"
+authors = []
+license = "MIT"
+
+[dependencies]
+
+[check]
+promote = ["exhaustiveness", "shape", "shadow"]
