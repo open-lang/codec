@@ -1,11 +1,12 @@
 //! Draft 2020-12 JSON Schema generator from codec descriptors.
 
-fn as_map(value) -> Map = {
-    let ty = typeof(value)
-    if ty == "Map" => value
-    else if ty == "Object" || ty == "JsonObject" => fold(map_keys(value), #{}, (acc, k) => map_set(acc, k, map_get(value, k)))
-    else => #{}
-}
+use lib.decode { as_map, convert_key }
+
+fn json_schema_format(fmt: String) -> String =
+    if fmt == "iso_date" => "date"
+    else if fmt == "iso_datetime" => "date-time"
+    else if fmt == "url" => "uri"
+    else => fmt
 
 fn with_desc(schema, out: Map) -> Map = {
     let desc = map_get(schema, "description")
@@ -45,7 +46,7 @@ share fn to_json_schema(schema) -> Map = {
         if map_get(schema, "min") != () => { out = map_set(out, "minLength", map_get(schema, "min")) }
         if map_get(schema, "max") != () => { out = map_set(out, "maxLength", map_get(schema, "max")) }
         if map_get(schema, "pattern") != () => { out = map_set(out, "pattern", map_get(schema, "pattern")) }
-        if map_get(schema, "format") != () => { out = map_set(out, "format", map_get(schema, "format")) }
+        if map_get(schema, "format") != () => { out = map_set(out, "format", json_schema_format(map_get(schema, "format"))) }
         return with_desc(schema, out)
     }
     if kind == "bool" => return with_desc(schema, #{ "type": "boolean" })
@@ -75,14 +76,16 @@ share fn to_json_schema(schema) -> Map = {
         })
     }
     if kind == "record" => {
-        let fields_map = as_map(map_get(schema, "fields"))
+        let fields_map = as_map(map_get(schema, "fields")) ?? #{}
+        let key_case = map_get(schema, "key_case")
         let mut props = #{}
         let mut required = []
         for fname in map_keys(fields_map) {
             let fschema = map_get(fields_map, fname)
-            props = map_set(props, fname, to_json_schema(fschema))
+            let wire_key = if key_case != () => convert_key(fname, key_case) else => fname
+            props = map_set(props, wire_key, to_json_schema(fschema))
             if !is_optional_or_default(fschema) => {
-                required = required + [fname]
+                required = required + [wire_key]
             }
         }
         let mut out = #{
@@ -100,7 +103,7 @@ share fn to_json_schema(schema) -> Map = {
         return with_desc(schema, #{ "oneOf": branches })
     }
     if kind == "tagged_union" => {
-        let variants = as_map(map_get(schema, "variants"))
+        let variants = as_map(map_get(schema, "variants")) ?? #{}
         let branches = map(map_keys(variants), (k) => to_json_schema(map_get(variants, k)))
         return with_desc(schema, #{ "oneOf": branches })
     }

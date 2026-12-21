@@ -67,6 +67,7 @@ share fn t_record(fields, opts = {}) = base_schema("record", #{
     "strict": opts.strict ?? false,
     "key_case": opts.key_case ?? (),
     "construct": opts.construct ?? (),
+    "encode": opts.encode ?? (),
 })
 
 share fn t_union(branches: [Any]) = base_schema("union", #{ "branches": branches })
@@ -84,8 +85,11 @@ share fn refine(schema, predicate, message: String) = {
     map_set(schema, "refinements", current + [{ predicate, message }])
 }
 
-share fn transform(schema, mapper) =
-    map_set(schema, "transform", mapper)
+share fn transform(schema, mapper) = {
+    let prev = map_get(schema, "transform")
+    let next = if prev == () => mapper else => ((v) => mapper(prev(v)))
+    map_set(schema, "transform", next)
+}
 
 share fn coerce_string(schema) =
     map_set(schema, "coerce_from_string", true)

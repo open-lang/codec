@@ -14,24 +14,43 @@ fn join_path(base: String, key: String) -> String =
 fn index_path(base: String, idx: Int) -> String =
     `${base}[${idx}]`
 
-fn as_map(value) -> Map | () = {
+let NON_MAP_TYPES = ["Int", "Float", "String", "Bool", "Bytes", "Unit", "List", "Tuple", "Function", "Closure", "Result"]
+
+share fn as_map(value) -> Map | () = {
     let ty = typeof(value)
     if ty == "Map" => value
     else if ty == "Object" || ty == "JsonObject" => fold(map_keys(value), #{}, (acc, k) => map_set(acc, k, map_get(value, k)))
+    else if !contains(NON_MAP_TYPES, ty) => {
+        match attempt(() => map_keys(value)) {
+            Ok(keys) => fold(keys, #{}, (acc, k) => map_set(acc, k, map_get(value, k))),
+            Err(_) => (),
+        }
+    }
     else => ()
 }
 
 fn to_snake_case(text: String) -> String = {
     let chars = str.chars(text)
+    let total = len(chars)
     let mut out = ""
     let mut prev_lower = false
-    for ch in chars {
+    let mut prev_upper = false
+    for i in range(0, total) {
+        let ch = chars[i]
         let up = str.to_upper(ch)
         let lo = str.to_lower(ch)
         let is_up = up == ch && lo != ch
-        if is_up && prev_lower => { out = out + "_" }
+        let is_lo = lo == ch && up != ch
+        let next_lower = if i + 1 < total => {
+            let nc = chars[i + 1]
+            str.to_lower(nc) == nc && str.to_upper(nc) != nc
+        } else => false
+        if is_up && (prev_lower || (prev_upper && next_lower)) => {
+            out = out + "_"
+        }
         out = out + lo
-        prev_lower = lo == ch && up != ch
+        prev_lower = is_lo
+        prev_upper = is_up
     }
     out
 }
@@ -48,7 +67,7 @@ fn to_camel_case(text: String) -> String = {
     }
 }
 
-fn convert_key(key: String, style) -> String =
+share fn convert_key(key: String, style) -> String =
     if style == "camel" => to_camel_case(key)
     else if style == "snake" => to_snake_case(key)
     else => key
@@ -212,8 +231,14 @@ fn decode_node(schema, raw, path: String, force_coerce: Bool) -> (Any, [CodecIss
     if kind == "enum" => {
         let allowed = map_get(schema, "values") ?? []
         let parsed = if coerce && typeof(raw) == "String" && !contains(allowed, raw) => {
-            let as_int = unwrap_or(str.parse_int(str.trim(raw)), ())
-            if as_int != () && contains(allowed, as_int) => as_int else => raw
+            let trimmed = str.trim(raw)
+            let as_bool = parse_bool_string(trimmed)
+            let as_int = unwrap_or(str.parse_int(trimmed), ())
+            let as_float = unwrap_or(str.parse_float(trimmed), ())
+            if as_bool != () && contains(allowed, as_bool) => as_bool
+            else if as_int != () && contains(allowed, as_int) => as_int
+            else if as_float != () && contains(allowed, as_float) => as_float
+            else => raw
         } else => raw
         if !contains(allowed, parsed) => {
             return ((), [issue(path, "enum", show(allowed), show(raw), `expected one of ${show(allowed)}, got ${show(raw)}`)])
@@ -342,7 +367,15 @@ fn decode_node(schema, raw, path: String, force_coerce: Bool) -> (Any, [CodecIss
         if variant_schema == () => {
             return ((), [issue(join_path(path, tag_field), "tag", show(map_keys(variants)), show(tag_val), `unknown tag '${show(tag_val)}'`)])
         }
-        let (val, v_errs) = decode_node(variant_schema, obj, path, coerce)
+        let v_fields = as_map(map_get(variant_schema, "fields")) ?? #{}
+        let target_obj = if map_get(variant_schema, "kind") == "record" && (map_get(variant_schema, "strict") ?? false) && !map_has_key(v_fields, tag_field) => {
+            let mut stripped = #{}
+            for k in map_keys(obj) {
+                if k != tag_field => { stripped = map_set(stripped, k, map_get(obj, k)) }
+            }
+            stripped
+        } else => obj
+        let (val, v_errs) = decode_node(variant_schema, target_obj, path, coerce)
         if len(v_errs) > 0 => return ((), v_errs)
         return apply_post(schema, val, path)
     }
@@ -374,10 +407,33 @@ share fn encode_value(schema, value) = {
         }
         return out
     }
+    if kind == "tuple" => {
+        let item_schemas = map_get(schema, "items") ?? []
+        let mut out = []
+        for i in range(0, min(len(value), len(item_schemas))) {
+            out = out + [encode_value(item_schemas[i], value[i])]
+        }
+        return out
+    }
+    if kind == "tagged_union" => {
+        let obj = as_map(value) ?? #{}
+        let tag_field = map_get(schema, "tag_field")
+        let tag_val = map_get(obj, tag_field)
+        let variants = as_map(map_get(schema, "variants")) ?? #{}
+        let variant_key = if tag_val == () => () else => to_string(tag_val)
+        let variant_schema = if variant_key == () => () else => map_get(variants, variant_key)
+        if variant_schema == () => return obj
+        let encoded = encode_value(variant_schema, obj)
+        if typeof(encoded) == "Map" && tag_val != () && !map_has_key(encoded, tag_field) =>
+            return map_set(encoded, tag_field, tag_val)
+        return encoded
+    }
     if kind == "record" => {
-        let raw_map = if typeof(value) == "Map" => value
-            else if typeof(value) == "Object" || typeof(value) == "JsonObject" => as_map(value) ?? #{}
-            else if map_get(schema, "encode") != () => (map_get(schema, "encode"))(value)
+        let ty = typeof(value)
+        let enc_fn = map_get(schema, "encode")
+        let raw_map = if ty == "Map" => value
+            else if ty == "Object" || ty == "JsonObject" => as_map(value) ?? #{}
+            else if enc_fn != () => enc_fn(value)
             else => as_map(value) ?? #{}
         let fields_map = as_map(map_get(schema, "fields")) ?? #{}
         let key_case = map_get(schema, "key_case")
@@ -418,8 +474,26 @@ share fn decode_toml(schema, text: String) -> Result<Any, CodecError> = {
     decode_value(schema, parsed)
 }
 
+fn strip_nulls(value) = {
+    let ty = typeof(value)
+    if ty == "Map" || ty == "Object" || ty == "JsonObject" => {
+        let mut out = #{}
+        for k in map_keys(value) {
+            let v = map_get(value, k)
+            if v != () => { out = map_set(out, k, strip_nulls(v)) }
+        }
+        out
+    } else if ty == "List" => {
+        let mut out = []
+        for item in value {
+            if item != () => { out = out + [strip_nulls(item)] }
+        }
+        out
+    } else => value
+}
+
 share fn encode_toml(schema, value) -> Result<String, CodecError> = {
-    let encoded = encode_value(schema, value)
+    let encoded = strip_nulls(encode_value(schema, value))
     match toml.stringify(encoded) {
         Ok(text) => Ok(text),
         Err(err) => Err(ParseFailed("TOML", err)),

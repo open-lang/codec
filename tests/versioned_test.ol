@@ -40,3 +40,20 @@ test "versioned_codec rejects future versions with VersionUnsupported" {
         _ => assert_true(false),
     }
 }
+
+test "regression: versioned_codec accepts struct returned by upcaster and rejects latest < 1" {
+    type LatestDoc = struct { v: Int, name: String }
+    let vc_struct = versioned_codec({
+        latest: 2,
+        decoders: #{ "1": t_record({ v: t_int(), name: t_string() }), "2": t_record({ v: t_int(), name: t_string() }) },
+        upcasters: [(1, (d) => LatestDoc { v: 2, name: str.to_upper(d.name) })],
+    })
+    let out = unwrap(decode_versioned(vc_struct, #{ "v": 1, "name": "ada" }))
+    assert_eq(out.name, "ADA")
+
+    let bad_vc = versioned_codec({ latest: 0, decoders: #{}, upcasters: [] })
+    match decode_versioned(bad_vc, #{ "v": 1 }) {
+        Err(VersionUnsupported(_, max_v)) => assert_eq(max_v, 0),
+        _ => assert_true(false),
+    }
+}

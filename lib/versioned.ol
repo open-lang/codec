@@ -1,20 +1,13 @@
 //! Versioned schema evolution with chained upcasters.
 
 use lib.error { CodecError, ParseFailed, VersionUnsupported, Issues, issue }
-use lib.decode { decode_value }
+use lib.decode { as_map, decode_value }
 
 share type VersionedCodec = {
     version_field: String,
     latest: Int,
     decoders: Map,
     upcasters: Map,
-}
-
-fn as_map(value) -> Map | () = {
-    let ty = typeof(value)
-    if ty == "Map" => value
-    else if ty == "Object" || ty == "JsonObject" => fold(map_keys(value), #{}, (acc, k) => map_set(acc, k, map_get(value, k)))
-    else => ()
 }
 
 share fn versioned_codec(opts) -> VersionedCodec = {
@@ -40,6 +33,7 @@ share fn decode_versioned(vc: VersionedCodec, raw) -> Result<Any, CodecError> = 
         else if typeof(raw_ver) == "Int" => raw_ver
         else => return Err(Issues([issue(vc.version_field, "type", "Int", typeof(raw_ver), `expected integer version, got ${typeof(raw_ver)}`)]))
 
+    if vc.latest < 1 => return Err(VersionUnsupported(ver, vc.latest))
     if ver > vc.latest => return Err(VersionUnsupported(ver, vc.latest))
     if ver < 1 => return Err(VersionUnsupported(ver, vc.latest))
 

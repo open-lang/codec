@@ -32,4 +32,18 @@ test "to_json_schema emits Draft 2020-12 shapes" {
     assert_eq(js.properties.tags.minItems, 1)
     assert_eq(js.properties.pair.minItems, 2)
     assert_eq(len(js.properties.choice.oneOf), 2)
+    assert_eq(js.properties.note.anyOf[0].format, "email")
+}
+
+test "regression: to_json_schema honors key_case and maps standard format names" {
+    let s = t_record({
+        created_at: t_string({ format: "iso_date" }),
+        updated_at: t_string({ format: "iso_datetime" }),
+        homepage_url: t_string({ format: "url" }),
+    }, { key_case: "camel" })
+    let js = to_json_schema(s)
+    assert_true(contains(js.required, "createdAt"))
+    assert_eq(js.properties.createdAt.format, "date")
+    assert_eq(js.properties.updatedAt.format, "date-time")
+    assert_eq(js.properties.homepageUrl.format, "uri")
 }

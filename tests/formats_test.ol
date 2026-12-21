@@ -86,3 +86,58 @@ single='raw # value'
     assert_eq(back.A, "1")
     assert_eq(back.B, "hello world")
 }
+
+test "regression: YAML handles seq-of-maps, same-indent seq, markers, chomping, JSON flow, and quoting" {
+    let doc = "---
+users:
+- name: alice
+  role: admin
+- name: bob
+  role: user
+null: literal-null-key
+json_in: {\"a\":1,\"b\":2}
+keep: |+
+  one
+
+strip: |-
+  two
+
+...
+"
+    let p = unwrap(parse_yaml(doc))
+    assert_eq(len(p.users), 2)
+    assert_eq(p.users[0].name, "alice")
+    assert_eq(p.users[0].role, "admin")
+    assert_eq(p.users[1].name, "bob")
+    assert_eq(map_get(p, "null"), "literal-null-key")
+    assert_eq(p.json_in.a, 1)
+    assert_eq(p.strip, "two")
+    assert_true(str.ends_with(p.keep, "\n"))
+
+    assert_true(is_err(parse_yaml("a: 1\njust trailing text\n")))
+
+    let special = #{ "k:1": "a, b", "empty": "", "boolish": "TRUE", "arr": [#{}, []], "esc": "x\ty\rz" }
+    let rt = unwrap(parse_yaml(stringify_yaml(special)))
+    assert_eq(map_get(rt, "k:1"), "a, b")
+    assert_eq(rt.empty, "")
+    assert_eq(rt.boolish, "TRUE")
+    assert_eq(rt.arr[0], #{})
+    assert_eq(rt.arr[1], [])
+    assert_eq(rt.esc, "x\ty\rz")
+}
+
+test "regression: dotenv handles quoted inline comments, rejects bad keys/quotes, and roundtrips escapes" {
+    let ok_env = "export\tA=\"bar\" # comment\nB='baz' # note\n"
+    let parsed = unwrap(parse_dotenv(ok_env))
+    assert_eq(parsed.A, "bar")
+    assert_eq(parsed.B, "baz")
+
+    assert_true(is_err(parse_dotenv("  =val\n")))
+    assert_true(is_err(parse_dotenv("A=\"bar\" trailing\n")))
+    assert_true(is_err(parse_dotenv("A=\"unterminated\n")))
+
+    let tricky = #{ "K": "a\\b\tc\rd\"e'f", "EMPTY": "" }
+    let rt = unwrap(parse_dotenv(stringify_dotenv(tricky)))
+    assert_eq(rt.K, "a\\b\tc\rd\"e'f")
+    assert_eq(rt.EMPTY, "")
+}

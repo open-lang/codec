@@ -2,7 +2,7 @@ use index {
     t_int, t_float, t_string, t_bool, t_enum, t_optional, t_default,
     t_list, t_map, t_tuple, t_record, t_union, t_tagged_union, t_literal,
     refine, transform, coerce_string, rename_keys, describe,
-    decode_value, decode_value_coerced, encode_value, decode_json, encode_json, decode_toml,
+    decode_value, decode_value_coerced, encode_value, decode_json, encode_json, decode_toml, encode_toml,
     issues_of, format_codec_error,
 }
 
@@ -90,4 +90,39 @@ test "maps, tuples, unions, tagged unions, JSON, and TOML" {
     assert_eq(parsed_toml.name, "demo")
     assert_eq(unwrap(encode_json(t, parsed_toml)), "{\"name\":\"demo\",\"count\":3}")
     assert_eq(unwrap(decode_value_coerced(t_int(), "42")), 42)
+}
+
+test "regression: acronym snake_case, chained transform, strict tagged_union, enum coercion, and encode_toml nulls" {
+    let s = t_record({
+        http_server: t_string() |> transform(str.trim) |> transform(str.to_upper),
+        user_id: t_int(),
+    }, { key_case: "camel" })
+    let dec_s = unwrap(decode_value(s, #{ "httpServer": "  api  ", "userId": 7 }))
+    assert_eq(dec_s.http_server, "API")
+
+    let snake_schema = t_record({ HTTPServer: t_string(), userID: t_int() }) |> rename_keys("snake")
+    let dec_sn = unwrap(decode_value(snake_schema, #{ "http_server": "ok", "user_id": 9 }))
+    assert_eq(dec_sn.HTTPServer, "ok")
+    assert_eq(dec_sn.userID, 9)
+
+    let ev = t_tagged_union("kind", #{
+        "ping": t_record({ seq: t_int() }, { strict: true }),
+    })
+    let decoded_ev = unwrap(decode_value(ev, #{ "kind": "ping", "seq": 3 }))
+    assert_eq(decoded_ev.seq, 3)
+    let encoded_ev = encode_value(ev, #{ "kind": "ping", "seq": 3 })
+    assert_eq(encoded_ev.kind, "ping")
+    assert_eq(encoded_ev.seq, 3)
+
+    assert_eq(unwrap(decode_value_coerced(t_enum([true, false]), "yes")), true)
+    assert_eq(unwrap(decode_value_coerced(t_enum([1.5, 2.5]), "1.5")), 1.5)
+
+    let tuple_schema = t_tuple([t_record({ a_b: t_int() }, { key_case: "camel" }), t_string()])
+    let enc_tup = encode_value(tuple_schema, [#{ "a_b": 5 }, "x"])
+    assert_eq(enc_tup[0].aB, 5)
+
+    let toml_schema = t_record({ title: t_string(), note: t_optional(t_string()) })
+    let toml_mod = unwrap(encode_toml(toml_schema, #{ "title": "hi", "note": () }))
+    assert_true(str.contains(toml_mod, "title"))
+    assert_true(!str.contains(toml_mod, "note"))
 }

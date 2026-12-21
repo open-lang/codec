@@ -1,7 +1,7 @@
 use index {
     codec, json_codec,
     t_int, t_float, t_string, t_bool, t_enum, t_optional, t_default, t_list, t_record,
-    describe, decode_value, encode_value, to_json_schema,
+    describe, decode_value, encode_value, encode_json, to_json_schema,
 }
 
 @codec
@@ -54,4 +54,24 @@ test "@json_codec derives schema, decoder, and encoder from a struct" {
     let js = to_json_schema(point_codec())
     assert_eq(js.properties.x.type, "number")
     assert_true(!contains(js.required, "label"))
+    assert_eq(encode_value(point_codec(), p).x, 1.5)
+    assert_true(str.contains(unwrap(encode_json(point_codec(), p)), "origin"))
+}
+
+@codec
+let DESCRIBED_CFG = {
+    model: "DescribedCfg",
+    description: "App settings",
+    strict: true,
+    fields: {
+        level: t_enum([1, 2, 3]),
+        name: t_string(),
+    },
+}
+
+test "regression: @codec preserves description and infers numeric t_enum type" {
+    assert_eq(to_json_schema(DESCRIBED_CFG).description, "App settings")
+    let cfg = unwrap(decode_described_cfg(#{ "level": 2, "name": "core" }))
+    assert_eq(cfg.level, 2)
+    assert_eq(encode_described_cfg(cfg).level, 2)
 }

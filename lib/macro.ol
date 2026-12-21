@@ -49,7 +49,18 @@ meta fn infer_field_type(expr) = {
         let t = root.target
         if t == "t_int" => "Int"
         else if t == "t_float" => "Float"
-        else if t == "t_string" || t == "t_enum" => "String"
+        else if t == "t_string" => "String"
+        else if t == "t_enum" => {
+            if len(root.args) > 0 && root.args[0].kind == "list" && len(root.args[0].items) > 0 => {
+                let items = root.args[0].items
+                let first_k = items[0].kind
+                let all_same = len(filter(items, (it) => it.kind == first_k)) == len(items)
+                if all_same && first_k == "str" => "String"
+                else if all_same && first_k == "int" => "Int"
+                else if all_same && first_k == "bool" => "Bool"
+                else => "Any"
+            } else => "Any"
+        }
         else if t == "t_bool" => "Bool"
         else if t == "t_bytes" => "Bytes"
         else if t == "t_optional" => {
@@ -78,6 +89,7 @@ meta fn olang_type_to_codec_expr(type_text) = {
         else if base == "Bool" => "t_bool()"
         else if base == "Bytes" => "t_bytes()"
         else if base == "String" => "t_string()"
+        else if base == "Map" => "t_map(t_any())"
         else if str.starts_with(base, "[") && str.ends_with(base, "]") =>
             `t_list(${olang_type_to_codec_expr(str.substring(base, 1, str.length(base) - 1))})`
         else => "t_any()"
@@ -125,12 +137,10 @@ meta fn codec(decl) = {
     let ctor_src = join(ctor_fields, ", ")
     let enc_src = join(enc_fields, ", ")
     let names_src = "[" + join(field_names, ", ") + "]"
-    let strict_extra = if find_field(top_fields, "strict") != () => "" else => ", strict: false"
-    let key_case_extra = if find_field(top_fields, "key_case") != () => "" else => ", key_case: ()"
 
     `${prefix}type ${model_name} = struct { ${struct_src} }
 ${prefix}fn encode_${fn_suffix}(rec: ${model_name}) -> Map = #{ ${enc_src} }
-${prefix}let ${var_name} = { ...${raw_spec_src}${strict_extra}${key_case_extra}, kind: "record", model: ${meta.lit(model_name)}, field_names: ${names_src}, description: (), refinements: [], transform: (), coerce_from_string: false, construct: (m) => ${model_name} { ${ctor_src} }, encode: encode_${fn_suffix} }
+${prefix}let ${var_name} = { strict: false, key_case: (), description: (), refinements: [], transform: (), coerce_from_string: false, ...${raw_spec_src}, kind: "record", model: ${meta.lit(model_name)}, field_names: ${names_src}, construct: (m) => ${model_name} { ${ctor_src} }, encode: encode_${fn_suffix} }
 ${prefix}fn decode_${fn_suffix}(raw) = decode_value(${var_name}, raw)`
 }
 
@@ -158,6 +168,6 @@ meta fn json_codec(decl) = {
 
     `${decl}
 ${prefix}fn encode_${fn_suffix}(rec: ${model_name}) -> Map = #{ ${enc_entries} }
-${prefix}fn ${fn_suffix}_codec() = t_record({ ${field_entries} }, { construct: (m) => ${model_name} { ${ctor_entries} } })
+${prefix}fn ${fn_suffix}_codec() = t_record({ ${field_entries} }, { construct: (m) => ${model_name} { ${ctor_entries} }, encode: encode_${fn_suffix} })
 ${prefix}fn decode_${fn_suffix}(raw) = decode_value(${fn_suffix}_codec(), raw)`
 }
