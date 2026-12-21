@@ -38,7 +38,7 @@ meta fn find_field(fields, key) = {
 // Unwrap `t_int(...) |> describe(...) |> coerce_string` back to the root schema call.
 meta fn unwrap_pipe_root(node) = {
     if node == () => ()
-    else if node.kind == "pipe" || node.kind == "binary" && node.op == "|>" => unwrap_pipe_root(node.left)
+    else if node.kind == "pipeline" || node.kind == "pipe" || (node.kind == "binary" && node.op == "|>") => unwrap_pipe_root(node.left)
     else => node
 }
 
