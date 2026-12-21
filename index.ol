@@ -1,5 +1,8 @@
 //! codec — typed boundary decoding, JSON Schema export, YAML, dotenv, and versioned evolution.
 
+use lib.macro
+share use lib.macro { codec, json_codec }
+
 share use lib.error {
     CodecIssue, CodecError, Issues, ParseFailed, VersionUnsupported,
     issue, format_issue, format_codec_error, issues_of,
@@ -15,3 +18,6 @@ share use lib.decode {
     decode_json, encode_json, decode_toml, encode_toml,
 }
 share use lib.json_schema { to_json_schema }
+share use lib.versioned { VersionedCodec, versioned_codec, decode_versioned, decode_versioned_json }
+share use lib.yaml { parse_yaml, stringify_yaml, decode_yaml, encode_yaml }
+share use lib.dotenv { parse_dotenv, stringify_dotenv, decode_env }
