@@ -60,7 +60,7 @@ fn to_camel_case(text: String) -> String = {
     if len(parts) == 0 => text
     else => {
         let first_part = parts[0]
-        let rest = map(parts[1..len(parts)], (p) =>
+        let rest = map(col.slice(parts, 1, len(parts)), (p) =>
             if str.length(p) == 0 => ""
             else => str.to_upper(str.substring(p, 0, 1)) + str.substring(p, 1, str.length(p)))
         first_part + join(rest, "")

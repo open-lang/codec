@@ -15,7 +15,7 @@ share type CodecError = enum {
 }
 
 share fn issue(path: String, code: String, expected: String, got: String, message: String) -> CodecIssue =
-    { path, code, expected, got, message }
+    { path: path, code: code, expected: expected, got: got, message: message }
 
 share fn format_issue(item: CodecIssue) -> String =
     if item.path == "" => item.message else => `${item.path}: ${item.message}`

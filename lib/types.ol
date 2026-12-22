@@ -82,7 +82,7 @@ share fn describe(schema, text: String) =
 
 share fn refine(schema, predicate, message: String) = {
     let current = map_get(schema, "refinements") ?? []
-    map_set(schema, "refinements", current + [{ predicate, message }])
+    map_set(schema, "refinements", current + [{ predicate: predicate, message: message }])
 }
 
 share fn transform(schema, mapper) = {

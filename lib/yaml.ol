@@ -74,7 +74,7 @@ fn strip_comment(line: String) -> String = {
 fn hex_escape(chars: [String], start: Int, digits: Int, line: Int) -> Result<Int, CodecError> = {
     if start + digits > len(chars) => return yaml_error(line, "an escape is cut short")
     let mut code = 0
-    for ch in chars[start..start + digits] {
+    for ch in col.slice(chars, start, start + digits) {
         let digit = str.index_of("0123456789abcdef", str.to_lower(ch))
         if digit == () => return yaml_error(line, "an escape has a character that is not hexadecimal")
         code = code * 16 + digit
@@ -362,11 +362,11 @@ fn read_block_scalar(lines: [String], start: Int, parent_indent: Int, folded: Bo
     }
     // The text's own last line break leaves one empty string after it.
     if i == len(lines) && len(collected) > 0 && last(collected) == "" => {
-        collected = collected[0..len(collected) - 1]
+        collected = col.slice(collected, 0, len(collected) - 1)
     }
     let mut end = len(collected)
     while end > 0 && collected[end - 1] == "" { end = end - 1 }
-    let body = if folded => fold_lines(collected[0..end]) else => join(collected[0..end], "\n")
+    let body = if folded => fold_lines(col.slice(collected, 0, end)) else => join(col.slice(collected, 0, end), "\n")
     let tail = if chomp == "strip" => ""
         else if chomp == "keep" => str.repeat("\n", len(collected) - end + (if end > 0 => 1 else => 0))
         else => if end > 0 => "\n" else => ""
