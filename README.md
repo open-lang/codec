@@ -6,7 +6,7 @@ that you get a decoder that reports every problem with its path, an encoder, a
 JSON Schema, and a struct if you want one. It reads JSON, TOML, YAML and `.env`.
 
 ```olang
-use codec { codec, t_int, t_string, t_bool, t_default, t_enum, describe, decode_yaml, to_json_schema, format_codec_error }
+use codec { codec, t_int, t_string, t_bool, t_default, t_enum, describe, decode_value, decode_yaml, to_json_schema, format_codec_error }
 
 @codec
 let SERVER = {
@@ -30,6 +30,9 @@ match decode_yaml(SERVER, "port: 99999\nmode: test\n") {
 
 println(join(to_json_schema(SERVER).required, ", "))  // port, mode
 ```
+
+The code that `@codec` writes calls `decode_value`, so import it too. What
+`@json_codec` writes also uses `t_record` and the `t_` shape of each field.
 
 ## Install
 

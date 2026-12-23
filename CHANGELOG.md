@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- The README's example passes `olang check`: it imports `decode_value`, which the code that `@codec` writes calls.
 - Runs on the released olang 1.1.3. The first version used field shorthand and slices, which 1.1.3 does not have, and stopped with a parse error.
 
 ## 0.1.0
