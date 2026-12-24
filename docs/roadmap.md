@@ -6,7 +6,7 @@ codec checks data that comes from outside an olang program. The current version 
 
 | Release | Theme | Needs olang | Done when |
 |---|---|---|---|
-| 0.2, 31 January 2027 | Encoding is the reverse of decoding | 1.1.3 | what a shape decodes, it can write back |
+| 0.2, 31 January 2027 | Encoding is the reverse of decoding | 1.2.0 | what a shape decodes, it can write back |
 
 ## 0.2
 
