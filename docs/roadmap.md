@@ -1,6 +1,6 @@
 # Roadmap
 
-codec checks data that comes from outside an olang program. The current version is 0.1.0, and the [changelog](../CHANGELOG.md) says what it has.
+codec checks data that comes from outside an olang program. The current version is 0.1.1, and the [changelog](../CHANGELOG.md) says what it has.
 
 ## Releases
 

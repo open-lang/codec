@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.1.1
 
 - The README's example passes `olang check`: it imports `decode_value`, which the code that `@codec` writes calls.
 - Needs olang 1.2.0 or newer.

@@ -1,6 +1,6 @@
 [package]
 name = "codec"
-version = "0.1.0"
+version = "0.1.1"
 authors = []
 license = "MIT"
 olang = "1.2.0"
