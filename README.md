@@ -40,7 +40,7 @@ The code that `@codec` writes calls `decode_value`, so import it too. What
 otc add open-lang/codec
 ```
 
-It needs olang 1.2.0 or newer and has no dependencies.
+It needs olang 1.2.2 or newer and has no dependencies.
 
 ## What it has
 
@@ -69,9 +69,10 @@ Encoding is the reverse of decoding except in two places. A value inside a plain
 `t_union` is written as it is, so renamed keys and bytes in it are not converted.
 A `transform` is not undone.
 
-`@codec` and `@json_codec` do not work yet in a program packaged with `olang build --app`: olang
-1.2.0 does not find imported macros in the binary, and the program stops when
-it starts. Use `t_record` there, which decodes to a map.
+`@codec` and `@json_codec` do not work yet in a program packaged with
+`olang build --app` when they are used in a module the main file imports. olang
+1.2.2 does not find the macro there, and the program stops when it starts. In
+the main file they work. Elsewhere, use `t_record`, which decodes to a map.
 
 ## Development
 

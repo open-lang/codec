@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.2.0
+
+- Needs olang 1.2.2 or newer.
+- The README says where `@codec` and `@json_codec` work in a packaged program: in the main file. It said they never do.
+
 ## 0.1.1
 
 - The README's example passes `olang check`: it imports `decode_value`, which the code that `@codec` writes calls.

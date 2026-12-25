@@ -1,14 +1,14 @@
 # Roadmap
 
-codec checks data that comes from outside an olang program. The current version is 0.1.1, and the [changelog](../CHANGELOG.md) says what it has.
+codec checks data that comes from outside an olang program. The current version is 0.2.0, and the [changelog](../CHANGELOG.md) says what it has.
 
 ## Releases
 
 | Release | Theme | Needs olang | Done when |
 |---|---|---|---|
-| 0.2, 31 January 2027 | Encoding is the reverse of decoding | 1.2.0 | what a shape decodes, it can write back |
+| 0.3, 31 January 2027 | Encoding is the reverse of decoding | 1.2.2 | what a shape decodes, it can write back |
 
-## 0.2
+## 0.3
 
 | Item | Evidence | Done when |
 |---|---|---|
